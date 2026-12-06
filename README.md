@@ -187,8 +187,52 @@ bundled copy, mount them:
 
 ## 7. AWS deployment — Milestone 3
 
-*(Added in Milestone 3: SageMaker training + serverless endpoint, EC2 deployment with an IAM
-instance role, Lambda proxy, latency measurement and teardown.)*
+Region: **ap-south-1 (Mumbai)**. The full click-by-click walkthrough, including account
+creation, IAM, screenshots and troubleshooting, is in **[aws/AWS_GUIDE.md](aws/AWS_GUIDE.md)**.
+
+| File | Role |
+|---|---|
+| `aws/sagemaker_train.py` | SageMaker scikit-learn (1.2-1) entry point: trains the HGB champion pipeline; `model_fn` / `input_fn` / `predict_fn` / `output_fn` for serving |
+| `aws/sagemaker_launcher.py` | run in a SageMaker notebook: uploads data, runs the Training Job → `model.tar.gz`, deploys a **Serverless** endpoint (2048 MB, max concurrency 2) |
+| `aws/invoke_endpoint.py` | boto3 `invoke_endpoint` verification |
+| `aws/ec2_setup.sh` | Docker + swap + clone on Ubuntu 24.04 t3.micro |
+| `aws/iam_ec2_invoke_policy.json` | least-privilege inline policy for the EC2 instance role |
+| `aws/lambda_function.py` | stdlib-only Lambda proxy: validates the 8 keys (400), forwards to `<EC2_API_URL>/predict`, logs latency to CloudWatch |
+| `aws/teardown.py` | deletes endpoint/config/model, notebook, Lambda URL/function, stops/terminates EC2, lists leftovers |
+| `scripts/measure_latency.py` | cold vs warm latency per deployment path → Table 3 |
+
+**SageMaker (notebook instance terminal)**
+```bash
+git clone https://github.com/AbdullahSaood850/propval-mlops-a03.git && cd propval-mlops-a03
+source activate python3 && pip install -r aws/requirements-sagemaker.txt
+python include/ml/load_data.py --output-dir data --seed 42
+python aws/sagemaker_launcher.py
+python aws/invoke_endpoint.py --region ap-south-1 --endpoint propval-hgb-serverless
+```
+
+**EC2 (Ubuntu 24.04, t3.micro, IAM role `propval-ec2-role`)**
+```bash
+curl -fsSL https://raw.githubusercontent.com/AbdullahSaood850/propval-mlops-a03/main/aws/ec2_setup.sh | bash
+# from the laptop: scp artifacts/champion/{model.joblib,metrics.json} to ~/propval-mlops-a03/artifacts/champion/
+cd ~/propval-mlops-a03 && docker build -t propval-api:2.0.0 .
+docker run -d --name propval-api --restart unless-stopped --network host \
+  -e INFERENCE_MODE=sagemaker -e SAGEMAKER_ENDPOINT_NAME=propval-hgb-serverless -e AWS_REGION=ap-south-1 \
+  propval-api:2.0.0
+```
+From the laptop: `python client/test_client.py --base-url http://<EC2_IP>:8000`.
+Credentials come from the instance role. No keys are passed to the container.
+
+**Lambda:** Python 3.13, paste `aws/lambda_function.py`, set env `EC2_API_URL=http://<EC2_IP>:8000`,
+timeout 30 s, then create a Function URL (auth NONE):
+```powershell
+curl.exe -s -X POST $URL -H "Content-Type: application/json" --data-binary "@aws/samples/valid.json"
+curl.exe -s -i -X POST $URL -H "Content-Type: application/json" --data-binary "@aws/samples/invalid_missing_field.json"
+```
+
+**Latency (Table 3):** `python scripts/measure_latency.py --label "<row>" --url <url>`, then `--table`.
+
+**Teardown (CloudShell):**
+`python3 teardown.py --region ap-south-1 --ec2-instance-id <id> --ec2-action terminate --delete-notebook`
 
 ---
 

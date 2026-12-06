@@ -86,3 +86,42 @@ def test_reload_swaps_version(client):
     body = client.post("/model/reload").json()
     assert body == {**body, "previous_version": old, "new_version": "9.9.9", "changed": True}
     assert client.get("/model/info").json()["model_version"] == "9.9.9"
+
+
+class _FakeSageMakerRuntime:
+    """Stands in for boto3's sagemaker-runtime client (contract of aws/sagemaker_train.py)."""
+
+    def __init__(self, fail=False):
+        self.fail, self.calls = fail, []
+
+    def invoke_endpoint(self, **kwargs):
+        import io
+        from botocore.exceptions import ClientError
+        self.calls.append(kwargs)
+        if self.fail:
+            raise ClientError({"Error": {"Code": "ValidationError", "Message": "boom"}},
+                              "InvokeEndpoint")
+        n = len(json.loads(kwargs["Body"])["instances"])
+        body = {"predictions": [1.2345] * n, "model_version": "2.0.0-sm"}
+        return {"Body": io.BytesIO(json.dumps(body).encode())}
+
+
+@pytest.mark.parametrize("fallback, fail, expected", [
+    ("false", False, (200, "sagemaker")),
+    ("false", True, (502, None)),
+    ("true", True, (200, "local-fallback")),
+])
+def test_sagemaker_mode(client, monkeypatch, fallback, fail, expected):
+    import dataclasses
+    store = client.app.state.store
+    store._settings = dataclasses.replace(
+        store._settings, inference_mode="sagemaker", sagemaker_endpoint_name="ep",
+        aws_region="ap-south-1", sagemaker_fallback_local=fallback == "true")
+    fake = _FakeSageMakerRuntime(fail=fail)
+    store._sm_client = fake
+
+    r = client.post("/predict", json=SAMPLE)
+    assert r.status_code == expected[0]
+    if expected[1]:
+        assert r.json()["inference_source"] == expected[1]
+    assert fake.calls and fake.calls[0]["EndpointName"] == "ep"

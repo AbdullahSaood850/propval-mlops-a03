@@ -73,22 +73,27 @@ Take your own screenshots; identical screenshots across submissions score zero.
 ---
 
 ## Milestone 3 — AWS Free Tier (30)
-*(Detailed shot list added in Milestone 3.)*
+Region **ap-south-1 (Mumbai)** must be visible in every console screenshot. Steps: `aws/AWS_GUIDE.md`.
 
 ### Task 6 — SageMaker AI
-- [ ] **6a** Endpoint **InService** (name, region, serverless config visible).
-- [ ] **6b** boto3 `invoke_endpoint` output.
+- [ ] **6a** Training jobs → `propval-hgb-…`: **Completed**, S3 model artifact (`model.tar.gz`) path, `eval:r2` metric.
+- [ ] **6b** Endpoints → `propval-hgb-serverless`: **InService**; endpoint config showing **Serverless, 2048 MB, max concurrency 2**.
+- [ ] **6c** Terminal: `python aws/invoke_endpoint.py --region ap-south-1 --endpoint propval-hgb-serverless` with the command and predictions.
 
 ### Task 7 — EC2
-- [ ] **7a** Instance summary (t3.micro, Ubuntu 24.04, running, public IP, IAM role).
-- [ ] **7b** Security group inbound rules (22 from your IP only, 8000).
-- [ ] **7c** SSH: `docker ps` with the container running.
-- [ ] **7d** Laptop: `test_client.py --base-url http://<EC2_IP>:8000` passing, with `inference_source=sagemaker`.
+- [ ] **7a** Instance summary: `propval-api`, **t3.micro**, Ubuntu 24.04, **Running**, public IP, IAM role `propval-ec2-role`.
+- [ ] **7b** Security group `propval-api-sg` inbound rules: **22 from your IP/32**, **8000 from 0.0.0.0/0**.
+- [ ] **7c** SSH terminal: `docker ps` (container Up) and `docker logs propval-api | tail` showing `mode=sagemaker`.
+- [ ] **7d** Browser: `http://<EC2_IP>:8000/docs`.
+- [ ] **7e** Laptop: `python client/test_client.py --base-url http://<EC2_IP>:8000` with 9/9 PASS and `src=sagemaker`.
 
 ### Task 8 — Lambda, teardown, analysis
-- [ ] **8a** curl to the Function URL: valid request (200) and invalid request (400).
-- [ ] **8b** CloudWatch log stream for the invocations.
-- [ ] **8c** Teardown: SageMaker endpoint deleted, EC2 stopped/terminated, Lambda URL removed.
+- [ ] **8a** PowerShell: curl to the Function URL with a **valid** body (200, `api_response` + `proxy.round_trip_ms`).
+- [ ] **8b** PowerShell: curl with an **invalid** body (missing `Longitude`), returning **400** and the error message.
+- [ ] **8c** Lambda config: Function URL (auth NONE), env `EC2_API_URL`, runtime Python 3.13.
+- [ ] **8d** CloudWatch log stream with the JSON log lines (status 200 and 400, `round_trip_ms`).
+- [ ] **8e** Teardown: SageMaker Endpoints list **empty**; EC2 instance **Terminated/Stopped**; Lambda URL/function gone.
+- [ ] **8f** CloudShell: `teardown.py` verification output ("none" everywhere).
 
 ### Table 3 — End-to-end latency and behavioural comparison
 

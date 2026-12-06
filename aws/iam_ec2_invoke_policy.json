@@ -1,0 +1,11 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "InvokePropValServerlessEndpointOnly",
+      "Effect": "Allow",
+      "Action": "sagemaker:InvokeEndpoint",
+      "Resource": "arn:aws:sagemaker:ap-south-1:*:endpoint/propval-hgb-serverless"
+    }
+  ]
+}

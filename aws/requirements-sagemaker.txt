@@ -1,0 +1,4 @@
+# Installed on the SageMaker notebook instance only (not in the API image).
+# SDK v2 is pinned on purpose: v3 reorganised the estimator/model APIs used
+# by aws/sagemaker_launcher.py.
+sagemaker==2.257.7
