@@ -141,7 +141,14 @@ def main() -> int:
         return 0
     if not (args.label and args.url):
         p.error("--label and --url are required (or use --table)")
-    result = measure(args.label, args.url, args.warm, args.timeout)
+    try:
+        result = measure(args.label, args.url, args.warm, args.timeout)
+    except httpx.HTTPError as exc:
+        # Nothing is saved on failure, so an earlier good result is never overwritten.
+        print(f"Could not reach {args.url}: {type(exc).__name__}: {exc}")
+        print("Is the server running / the URL complete? (local: start uvicorn first; "
+              "Lambda: paste the real Function URL; EC2: `docker ps` on the instance)")
+        return 2
     save(result)
     print_result(result)
     print(f"\nSaved to {RESULTS}")
