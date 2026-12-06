@@ -1,0 +1,18 @@
+# PropVal Analytics — shared ML core (exact pins)
+# ---------------------------------------------------------------------------
+# This file is the single source of truth for the libraries that TRAIN and
+# LOAD the model. It is installed in three places:
+#   1. the Astro/Airflow image   (Dockerfile.astro, via Astro's ONBUILD step)
+#   2. the FastAPI image         (Dockerfile, via requirements-api.txt)
+#   3. your local venv           (requirements-dev.txt)
+# Keeping these identical guarantees a model.joblib pickled by Airflow
+# (Python 3.14) unpickles cleanly in FastAPI (Python 3.12) and on the host
+# (Python 3.11+). numpy 2.4.4 is the newest release with wheels for 3.11.
+#
+# Do NOT add apache-airflow here — Astro Runtime pins it via the base image.
+numpy==2.4.4
+pandas==3.1.1
+scipy==1.17.1
+scikit-learn==1.9.1
+joblib==1.6.0
+threadpoolctl==3.8.0

@@ -1,0 +1,27 @@
+# Astro CLI merges this file into its generated docker-compose project.
+#
+# Astro already live-mounts dags/, include/ and plugins/. We additionally
+# bind-mount data/ (inputs) and artifacts/ (models, predictions, stats) so
+# that whatever an Airflow task writes inside the container appears on the
+# Windows host immediately — FastAPI, running on the host, then serves the
+# freshly promoted champion and reads batch_stats.json without any copying.
+#
+# Tasks execute in the scheduler (LocalExecutor); the other services get the
+# same mounts so paths are identical everywhere (e.g. for log/XCom viewing).
+services:
+  scheduler:
+    volumes:
+      - ./data:/usr/local/airflow/data
+      - ./artifacts:/usr/local/airflow/artifacts
+  dag-processor:
+    volumes:
+      - ./data:/usr/local/airflow/data
+      - ./artifacts:/usr/local/airflow/artifacts
+  api-server:
+    volumes:
+      - ./data:/usr/local/airflow/data
+      - ./artifacts:/usr/local/airflow/artifacts
+  triggerer:
+    volumes:
+      - ./data:/usr/local/airflow/data
+      - ./artifacts:/usr/local/airflow/artifacts

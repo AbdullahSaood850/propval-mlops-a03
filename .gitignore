@@ -1,0 +1,47 @@
+# ---- Secrets & credentials (never commit) ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.aws/
+credentials
+credentials.json
+
+# ---- Data & model binaries (regenerated from README commands) ----
+data/*
+!data/.gitkeep
+artifacts/*
+!artifacts/.gitkeep
+*.joblib
+*.pkl
+*.tar.gz
+*.csv
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# ---- Astro / Airflow local state ----
+.DS_Store
+airflow_settings.yaml
+astro
+.astro/standalone/
+.astro/worktrees/
+.astro/*.local.yml
+.astro/*.local.yaml
+**/.astro/dbt_metadata.json
+**/.astro/*manifest*.slim.json
+airflow-webserver.pid
+webserver_config.py
+airflow.cfg
+airflow.db
+logs/
+
+# ---- Editors ----
+.vscode/
+.idea/

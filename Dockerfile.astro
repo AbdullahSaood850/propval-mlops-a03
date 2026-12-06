@@ -1,0 +1,11 @@
+# Airflow (Astro Runtime) image for local orchestration.
+#
+# The root `Dockerfile` is reserved for the lean FastAPI service, so Astro's
+# image lives here instead. Build and start it with:
+#   docker build -f Dockerfile.astro -t propval-airflow:local .
+#   astro dev start --image-name propval-airflow:local
+#
+# The base image's ONBUILD steps copy packages.txt + requirements.txt and
+# install them, then copy the project (filtered by Dockerfile.astro.dockerignore).
+# Astro Runtime 3.4-1 = Airflow 3.4.0 on Python 3.14.
+FROM astrocrpublic.azurecr.io/runtime:3.4-1

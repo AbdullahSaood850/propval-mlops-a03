@@ -1,0 +1,25 @@
+# Build-context filter used ONLY by Dockerfile.astro (BuildKit picks up
+# <Dockerfile-name>.dockerignore automatically). data/ and artifacts/ are
+# bind-mounted at runtime via docker-compose.override.yml, so they are not
+# baked into the Airflow image.
+astro
+.git
+.env
+.env.*
+!.env.example
+.venv
+venv
+airflow_settings.yaml
+logs/
+airflow.db
+airflow.cfg
+.astro/standalone/
+__pycache__/
+**/__pycache__/
+data/
+artifacts/
+app/
+frontend/
+client/
+aws/
+*.pem
