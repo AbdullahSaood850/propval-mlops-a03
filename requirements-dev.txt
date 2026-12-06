@@ -1,0 +1,6 @@
+# Local development on the host: API + Streamlit frontend + test client + tests.
+#   python -m venv .venv
+#   .\.venv\Scripts\python -m pip install -r requirements-dev.txt
+-r requirements-api.txt
+streamlit==1.67.0
+pytest==9.0.1

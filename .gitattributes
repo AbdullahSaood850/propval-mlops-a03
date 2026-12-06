@@ -1,0 +1,9 @@
+# Normalise line endings: LF in the repo and in Linux checkouts (EC2 / Docker
+# builds), so shell scripts and Dockerfiles never break on stray CRLF.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.pdf binary
+*.joblib binary

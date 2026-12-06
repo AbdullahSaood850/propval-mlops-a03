@@ -1,0 +1,10 @@
+# FastAPI serving image (root Dockerfile) — exact pins.
+# Inherits the shared ML core so the API unpickles models with the exact
+# numpy / scikit-learn versions Airflow trained them with.
+-r requirements.txt
+fastapi==0.165.0
+uvicorn==0.54.0
+pydantic==2.14.4
+httpx==0.28.1
+python-dotenv==1.2.4
+boto3==1.44.9

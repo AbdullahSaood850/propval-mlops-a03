@@ -1,9 +1,14 @@
-astro
-.git
-.env
-airflow_settings.yaml
-logs/
-.venv
-airflow.db
-airflow.cfg
-.astro/standalone/
+# Build context for the root (FastAPI) Dockerfile.
+# Allow-list style: ignore everything, then re-include only what the image
+# needs. Keeps secrets (.env, *.pem), data CSVs, the venv and Airflow files
+# out of the context entirely. (Dockerfile.astro uses its own
+# Dockerfile.astro.dockerignore.)
+*
+
+!requirements.txt
+!requirements-api.txt
+!app/
+!artifacts/champion/
+
+**/__pycache__
+**/*.pyc
