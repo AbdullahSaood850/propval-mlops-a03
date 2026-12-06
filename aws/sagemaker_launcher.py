@@ -17,6 +17,10 @@ Steps:
      aws/sagemaker_train.py -> model.tar.gz in s3://<default-bucket>/propval/...
   3. deploy a Serverless endpoint (2048 MB, max concurrency 2, scales to zero)
   4. invoke it once with boto3 to prove it works
+
+Plan B (training-job quota = 0 -> ResourceLimitExceeded):
+    bash aws/make_sklearn12_env.sh
+    python aws/sagemaker_launcher.py --train-in-notebook
 """
 
 from __future__ import annotations
@@ -40,23 +44,73 @@ SAMPLE = {"MedInc": 8.3252, "HouseAge": 41.0, "AveRooms": 6.984127, "AveBedrms":
           "Population": 322.0, "AveOccup": 2.555556, "Latitude": 37.88, "Longitude": -122.23}
 
 
-def upload_channels(session: sagemaker.Session, bucket: str) -> dict:
-    """Merge the Airflow training slices and push both channels to S3."""
+def stage_channels() -> Path:
+    """Write data/sm/train/train.csv (baseline + new_batch) and data/sm/eval/eval.csv."""
     data = REPO / "data"
-    stage = REPO / "data" / "sm"
+    needed = [data / f for f in ("baseline_train.csv", "new_batch.csv", "eval_holdout.csv")]
+    missing = [str(p) for p in needed if not p.exists()]
+    if missing:
+        raise SystemExit(
+            f"Missing data files: {missing}\n"
+            "Run first (from the repo root):  python include/ml/load_data.py --output-dir data --seed 42"
+        )
+    stage = data / "sm"
     (stage / "train").mkdir(parents=True, exist_ok=True)
     (stage / "eval").mkdir(parents=True, exist_ok=True)
-    train = pd.concat([pd.read_csv(data / "baseline_train.csv"),
-                       pd.read_csv(data / "new_batch.csv")], ignore_index=True)
+    train = pd.concat([pd.read_csv(needed[0]), pd.read_csv(needed[1])], ignore_index=True)
     train.to_csv(stage / "train" / "train.csv", index=False)
-    pd.read_csv(data / "eval_holdout.csv").to_csv(stage / "eval" / "eval.csv", index=False)
+    pd.read_csv(needed[2]).to_csv(stage / "eval" / "eval.csv", index=False)
+    print(f"Staged {len(train):,} training rows in {stage}")
+    return stage
 
+
+def upload_channels(session: sagemaker.Session, bucket: str) -> dict:
+    """Stage both channels locally and push them to the default bucket."""
+    stage = stage_channels()
     uris = {
         "train": session.upload_data(str(stage / "train"), bucket, f"{PREFIX}/data/train"),
         "eval": session.upload_data(str(stage / "eval"), bucket, f"{PREFIX}/data/eval"),
     }
-    print(f"Uploaded {len(train):,} training rows -> {uris['train']}")
+    print(f"Uploaded channels -> {uris}")
     return uris
+
+
+def train_in_notebook(session, bucket, args) -> str:
+    """Train ON this notebook instance, package model.tar.gz, upload to S3.
+
+    Fallback for new accounts whose training-job instance quota is 0
+    (ResourceLimitExceeded). The brief allows training on the Free Tier
+    notebook instance. It uses a separate interpreter with scikit-learn 1.2.1
+    (args.trainer_python) so the pickle matches the 1.2-1 serving container
+    exactly. See aws/AWS_GUIDE.md -> "Plan B".
+    """
+    import subprocess
+    import tarfile
+
+    trainer = Path(args.trainer_python).expanduser()
+    if not trainer.exists():
+        raise SystemExit(
+            f"Trainer interpreter not found: {trainer}\n"
+            "Create it first:  bash aws/make_sklearn12_env.sh"
+        )
+    stage = stage_channels()
+    model_dir = stage / "model"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [str(trainer), str(REPO / "aws" / "sagemaker_train.py"),
+           "--train", str(stage / "train"), "--eval", str(stage / "eval"),
+           "--model-dir", str(model_dir), "--model-version", args.model_version,
+           "--random-state", "42"]
+    print("Training on the notebook instance:\n  " + " ".join(cmd))
+    subprocess.run(cmd, check=True)
+
+    tar_path = stage / "model.tar.gz"
+    with tarfile.open(tar_path, "w:gz") as tar:  # files at the archive root, as SageMaker expects
+        for name in ("model.joblib", "metadata.json"):
+            tar.add(model_dir / name, arcname=name)
+    key_prefix = f"{PREFIX}/models/notebook-{time.strftime('%Y%m%d-%H%M%S')}"
+    model_data = session.upload_data(str(tar_path), bucket, key_prefix)
+    print(f"\nModel artifact: {model_data}")
+    return model_data
 
 
 def run_training(session, role, bucket, args) -> str:
@@ -129,6 +183,10 @@ def main() -> None:
     p.add_argument("--max-concurrency", type=int, default=2)
     p.add_argument("--skip-train", action="store_true", help="Deploy an existing --model-data")
     p.add_argument("--model-data", help="s3://.../model.tar.gz (with --skip-train)")
+    p.add_argument("--train-in-notebook", action="store_true",
+                   help="Plan B: train on this notebook instance (no training-job quota needed)")
+    p.add_argument("--trainer-python", default="~/sk12/bin/python",
+                   help="Interpreter with scikit-learn 1.2.1 (aws/make_sklearn12_env.sh)")
     args = p.parse_args()
 
     session = sagemaker.Session()
@@ -140,6 +198,8 @@ def main() -> None:
         if not args.model_data:
             p.error("--skip-train requires --model-data")
         model_data = args.model_data
+    elif args.train_in_notebook:
+        model_data = train_in_notebook(session, bucket, args)
     else:
         model_data = run_training(session, role, bucket, args)
 

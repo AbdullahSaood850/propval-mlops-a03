@@ -92,9 +92,18 @@ SageMaker isn't a separate account. It's a service inside your normal AWS accoun
    ```
 
 **If something fails:**
-* `ResourceLimitExceeded` for `ml.m5.xlarge` (new accounts sometimes have a quota of 0): rerun with
-  `python aws/sagemaker_launcher.py --train-instance ml.m5.large`, or request a quota increase
-  under *Service Quotas → Amazon SageMaker → "ml.m5.xlarge for training job usage"*.
+* `No such file or directory: …/data/baseline_train.csv`: run
+  `python include/ml/load_data.py --output-dir data --seed 42` from the repo root first.
+* `ResourceLimitExceeded` (new accounts often have a quota of **0** for training-job instances):
+  use **Plan B**. It trains on the notebook instance itself, which the brief allows ("Free Tier
+  notebook instance such as ml.t3.medium"), packages `model.tar.gz`, uploads it to the default
+  bucket, and deploys the same serverless endpoint:
+  ```bash
+  bash aws/make_sklearn12_env.sh                     # one-time, ~2-4 min: sklearn 1.2.1 = serving container
+  python aws/sagemaker_launcher.py --train-in-notebook
+  ```
+  For the report, screenshot the S3 object `propval/models/notebook-…/model.tar.gz` instead of a
+  Training Job.
 * A training job succeeded but the deploy failed: rerun just the deploy with the printed artifact
   path, e.g.
   `python aws/sagemaker_launcher.py --skip-train --model-data s3://…/output/model.tar.gz`.
