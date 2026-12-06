@@ -227,6 +227,10 @@ docker logs propval-api | tail -5            # shows "mode=sagemaker"
 ## Task 8: Lambda proxy
 
 ### 8.1 Create the function
+
+**Shortcut:** in CloudShell from the repo root, `python3 aws/lambda_deploy.py` does steps 1–6 below
+(role, function, env var, public Function URL) and runs a 200/400 smoke test. Re-running it is safe.
+
 1. Console: **Lambda** (region Mumbai) → **Create function** → *Author from scratch*.
 2. **Name:** `propval-proxy`. **Runtime:** **Python 3.13**. **Architecture:** x86_64.
    Execution role: *Create a new role with basic Lambda permissions*, which lets it write CloudWatch logs.
