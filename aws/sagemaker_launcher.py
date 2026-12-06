@@ -139,16 +139,72 @@ def run_training(session, role, bucket, args) -> str:
     return estimator.model_data
 
 
+def serving_code_dir() -> Path:
+    """A source_dir holding ONLY the inference script.
+
+    The container pip-installs source_dir at every cold start, so shipping
+    the whole aws/ folder would only make cold starts slower.
+    """
+    import shutil
+
+    code = REPO / "data" / "sm" / "code"
+    code.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(REPO / "aws" / "sagemaker_train.py", code / "sagemaker_train.py")
+    return code
+
+
+def latest_model_data(session, bucket: str) -> str:
+    """Newest model.tar.gz under s3://<bucket>/propval/models/ (for --skip-train)."""
+    s3 = session.boto_session.client("s3")
+    newest = None
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket,
+                                                              Prefix=f"{PREFIX}/models/"):
+        for obj in page.get("Contents", []):
+            if obj["Key"].endswith("model.tar.gz") and (
+                    newest is None or obj["LastModified"] > newest["LastModified"]):
+                newest = obj
+    if newest is None:
+        raise SystemExit(f"No model.tar.gz under s3://{bucket}/{PREFIX}/models/ - train first.")
+    return f"s3://{bucket}/{newest['Key']}"
+
+
+def delete_endpoint_if_exists(session, name: str) -> None:
+    """--replace: remove endpoint, its config and model(s) so the name can be reused."""
+    from botocore.exceptions import ClientError
+
+    sm = session.boto_session.client("sagemaker")
+    try:
+        cfg_name = sm.describe_endpoint(EndpointName=name)["EndpointConfigName"]
+    except ClientError:
+        print(f"No existing endpoint '{name}' to replace.")
+        return
+    models = [v["ModelName"] for v in
+              sm.describe_endpoint_config(EndpointConfigName=cfg_name)["ProductionVariants"]]
+    print(f"Replacing endpoint '{name}' (config {cfg_name}, models {models}) ...")
+    sm.delete_endpoint(EndpointName=name)
+    sm.get_waiter("endpoint_deleted").wait(EndpointName=name)
+    sm.delete_endpoint_config(EndpointConfigName=cfg_name)
+    for m in models:
+        sm.delete_model(ModelName=m)
+    print("Old endpoint, config and model deleted.")
+
+
 def deploy_serverless(session, role, model_data: str, args) -> None:
     model = SKLearnModel(
         model_data=model_data,
         role=role,
         entry_point="sagemaker_train.py",
-        source_dir=str(REPO / "aws"),
+        source_dir=str(serving_code_dir()),
         framework_version=FRAMEWORK_VERSION,
         py_version="py3",
         name=f"{args.endpoint_name}-model-{time.strftime('%Y%m%d%H%M%S')}",
         sagemaker_session=session,
+        env={
+            # one worker + single-threaded math: predictable on a small serverless CPU share
+            "OMP_NUM_THREADS": "1",
+            "SAGEMAKER_MODEL_SERVER_WORKERS": "1",
+            "SAGEMAKER_MODEL_SERVER_TIMEOUT": "120",
+        },
     )
     model.deploy(
         endpoint_name=args.endpoint_name,
@@ -162,16 +218,30 @@ def deploy_serverless(session, role, model_data: str, args) -> None:
           f"({args.memory_mb} MB, max concurrency {args.max_concurrency}).")
 
 
-def smoke_test(region: str, endpoint: str) -> None:
-    runtime = boto3.client("sagemaker-runtime", region_name=region)
-    started = time.perf_counter()
-    resp = runtime.invoke_endpoint(
-        EndpointName=endpoint, ContentType="application/json", Accept="application/json",
-        Body=json.dumps({"instances": [SAMPLE]}),
-    )
-    body = json.loads(resp["Body"].read())
-    print(f"invoke_endpoint -> {body}  ({(time.perf_counter() - started) * 1000:.0f} ms, "
-          "includes cold start on first call)")
+def smoke_test(region: str, endpoint: str, attempts: int = 4) -> None:
+    """Invoke once; retry a few times because the very first call is a cold start."""
+    from botocore.config import Config
+    from botocore.exceptions import ClientError
+
+    runtime = boto3.client("sagemaker-runtime", region_name=region,
+                           config=Config(read_timeout=90, retries={"max_attempts": 1}))
+    for attempt in range(1, attempts + 1):
+        started = time.perf_counter()
+        try:
+            resp = runtime.invoke_endpoint(
+                EndpointName=endpoint, ContentType="application/json",
+                Accept="application/json", Body=json.dumps({"instances": [SAMPLE]}),
+            )
+        except ClientError as exc:
+            print(f"attempt {attempt}: {exc.response['Error'].get('Message', exc)} "
+                  f"({(time.perf_counter() - started) * 1000:.0f} ms)")
+            time.sleep(15)
+            continue
+        body = json.loads(resp["Body"].read())
+        print(f"attempt {attempt}: invoke_endpoint -> {body} "
+              f"({(time.perf_counter() - started) * 1000:.0f} ms)")
+        return
+    print("Endpoint did not answer. Inspect: python aws/endpoint_logs.py")
 
 
 def main() -> None:
@@ -187,6 +257,8 @@ def main() -> None:
                    help="Plan B: train on this notebook instance (no training-job quota needed)")
     p.add_argument("--trainer-python", default="~/sk12/bin/python",
                    help="Interpreter with scikit-learn 1.2.1 (aws/make_sklearn12_env.sh)")
+    p.add_argument("--replace", action="store_true",
+                   help="Delete an existing endpoint with the same name before deploying")
     args = p.parse_args()
 
     session = sagemaker.Session()
@@ -195,14 +267,15 @@ def main() -> None:
     print(f"Region: {session.boto_region_name} | bucket: {bucket} | role: {role}")
 
     if args.skip_train:
-        if not args.model_data:
-            p.error("--skip-train requires --model-data")
-        model_data = args.model_data
+        model_data = args.model_data or latest_model_data(session, bucket)
+        print(f"Reusing model artifact: {model_data}")
     elif args.train_in_notebook:
         model_data = train_in_notebook(session, bucket, args)
     else:
         model_data = run_training(session, role, bucket, args)
 
+    if args.replace:
+        delete_endpoint_if_exists(session, args.endpoint_name)
     deploy_serverless(session, role, model_data, args)
     smoke_test(session.boto_region_name, args.endpoint_name)
 

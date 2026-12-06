@@ -31,7 +31,12 @@ import os
 import time
 from typing import Any, Dict, List
 
-import joblib
+# Serverless containers get a small CPU share, and HistGradientBoosting's
+# OpenMP pool sized for the host's cores can stall inside the gevent workers
+# of the serving stack. Must be set before numpy/sklearn load OpenMP.
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+
+import joblib  # noqa: E402
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingRegressor
@@ -146,14 +151,25 @@ def parse_args() -> argparse.Namespace:
 # =============================================================================
 # Inference handlers (called by the SageMaker scikit-learn serving stack)
 # =============================================================================
+def _log(msg: str) -> None:
+    # print + flush lands in the endpoint's CloudWatch log stream immediately.
+    print(f"[propval] {msg}", flush=True)
+
+
 def model_fn(model_dir: str) -> Dict[str, Any]:
     """Load the pipeline and its metadata once per container."""
+    started = time.time()
+    _log(f"model_fn: loading from {model_dir}: {sorted(os.listdir(model_dir))}")
     pipeline = joblib.load(os.path.join(model_dir, MODEL_FILE))
     meta_path = os.path.join(model_dir, META_FILE)
     metadata = {}
     if os.path.exists(meta_path):
         with open(meta_path) as fh:
             metadata = json.load(fh)
+    # Warm-up so the first real request doesn't pay first-predict costs.
+    pipeline.predict(pd.DataFrame([[3.0, 30.0, 5.0, 1.0, 1000.0, 3.0, 36.0, -120.0]],
+                                  columns=FEATURES))
+    _log(f"model_fn: ready v{metadata.get('model_version')} in {time.time() - started:.2f}s")
     return {"pipeline": pipeline, "metadata": metadata}
 
 
@@ -178,6 +194,7 @@ def input_fn(request_body: Any, content_type: str = "application/json") -> pd.Da
     if isinstance(request_body, (bytes, bytearray)):
         request_body = request_body.decode("utf-8")
     ctype = (content_type or "application/json").split(";")[0].strip().lower()
+    _log(f"input_fn: content_type={ctype} bytes={len(request_body)}")
 
     if ctype == "application/json":
         payload = json.loads(request_body)
@@ -195,7 +212,12 @@ def input_fn(request_body: Any, content_type: str = "application/json") -> pd.Da
 
 
 def predict_fn(input_data: pd.DataFrame, model: Dict[str, Any]) -> Dict[str, Any]:
-    preds = model["pipeline"].predict(input_data)
+    from threadpoolctl import threadpool_limits  # ships with scikit-learn
+
+    started = time.time()
+    with threadpool_limits(limits=1):
+        preds = model["pipeline"].predict(input_data)
+    _log(f"predict_fn: {len(preds)} row(s) in {(time.time() - started) * 1000:.1f} ms")
     return {
         "predictions": [round(float(p), 4) for p in preds],
         "model_version": model["metadata"].get("model_version"),

@@ -12,6 +12,7 @@ import json
 import time
 
 import boto3
+from botocore.config import Config
 
 SAMPLE = {"MedInc": 8.3252, "HouseAge": 41.0, "AveRooms": 6.984127, "AveBedrms": 1.02381,
           "Population": 322.0, "AveOccup": 2.555556, "Latitude": 37.88, "Longitude": -122.23}
@@ -31,7 +32,9 @@ def main() -> None:
     print(f"Endpoint: {args.endpoint} | region: {args.region} | status: {desc['EndpointStatus']}"
           f" | serverless: {serverless}")
 
-    runtime = boto3.client("sagemaker-runtime", region_name=args.region)
+    # 90 s read timeout: the first call after idle includes the serverless cold start
+    runtime = boto3.client("sagemaker-runtime", region_name=args.region,
+                           config=Config(read_timeout=90, retries={"max_attempts": 2}))
     payload = json.dumps({"instances": [SAMPLE]})
     print(f"Payload: {payload}")
     for i in range(1, args.repeat + 1):
